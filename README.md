@@ -2,6 +2,8 @@
 
 A trilingual course for two people learning each other's language: **English** in the middle, **European Portuguese** and **German (Germany)** side by side, from A1 to C2.
 
+**▶ Open the course: [learninglanguages.streamlit.app](https://learninglanguages.streamlit.app/)**
+
 - 43 units: A1 (10), A2 (10), B1 (8) at full depth; B2, C1, C2 (5 each) as scaffolds with readings
 - 1,276 words, 374 phrases, 114 grammar points with 551 trilingual examples, 14 parallel reading texts
 - 7 exercise types: flashcards, pick the word, recognise it, type it, match pairs, fill the gap, build the sentence
@@ -10,7 +12,9 @@ A trilingual course for two people learning each other's language: **English** i
 
 ## Run it
 
-The course is one self-contained file, `index.html`. Any of these work:
+The live version runs on Streamlit Community Cloud at https://learninglanguages.streamlit.app/ (free apps sleep after a few days without visits; tap the button on the page to wake it).
+
+The course is one self-contained file, `index.html`, so any of these also work:
 
 | Option | How |
 | --- | --- |
