@@ -7,6 +7,6 @@
     "test": "node build.js && node tests/smoke.js"
   },
   "devDependencies": {
-    "jsdom": "24.1.0"
+    "jsdom": "^24.1.0"
   }
 }

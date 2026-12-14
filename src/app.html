@@ -186,6 +186,11 @@ textarea{width:100%;min-height:120px;border:1px solid var(--line);border-radius:
 .toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:999px;font-weight:600;z-index:30;opacity:0;transition:opacity .2s;pointer-events:none}
 .toast.show{opacity:1}
 .kbd{font-family:ui-monospace,monospace;font-size:.85em;background:var(--en-soft);padding:1px 6px;border-radius:4px}
+.say{border:0;background:transparent;padding:2px 4px;margin-left:4px;font-size:.95em;line-height:1;cursor:pointer;opacity:.75;vertical-align:baseline;border-radius:6px}
+.say:hover,.say:focus-visible{opacity:1;background:var(--en-soft)}
+.say.playing{opacity:1;background:var(--en-soft)}
+.w .say,.ex .say{font-size:.8em}
+.readbtn{margin:0 0 8px}
 .footnote{font-size:.85rem;color:var(--muted);margin-top:30px;border-top:1px solid var(--line);padding-top:12px;max-width:70ch}
 @media (prefers-reduced-motion: reduce){*{transition:none!important;animation:none!important}}
 </style>
@@ -234,11 +239,39 @@ function target(){return state.lang;}
 function other(){return target()==='de'?'pt':'de';}
 function uprog(uid,lang){const L=lang||state.lang;const p=state.progress[L]||(state.progress[L]={});return p[uid]||(p[uid]={known:[],best:{}});}
 
+/* ---------- audio: the device's own text-to-speech voices ---------- */
+const TTS={ok:typeof window.speechSynthesis!=='undefined'&&typeof window.SpeechSynthesisUtterance!=='undefined',voices:{pt:null,de:null},ptFallback:false,
+  rate:store.get('ttsRate',0.95),auto:store.get('ttsAuto',true)};
+const TTS_LOCALE={pt:'pt-PT',de:'de-DE'};
+function voiceScore(v){const n=(v.name||'').toLowerCase();let s=0;if(/natural|neural|online|enhanced|premium|wavenet/.test(n))s+=3;if(v.localService===false)s+=1;if(/compact|eloquence/.test(n))s-=2;return s;}
+function pickVoices(){if(!TTS.ok)return;const vs=speechSynthesis.getVoices()||[];const norm=l=>(l||'').replace('_','-').toLowerCase();
+  const best=list=>list.sort((a,b)=>voiceScore(b)-voiceScore(a))[0]||null;
+  const ptPT=best(vs.filter(v=>norm(v.lang)==='pt-pt'));const ptAny=best(vs.filter(v=>norm(v.lang).startsWith('pt')));
+  TTS.voices.pt=ptPT||ptAny;TTS.ptFallback=!ptPT&&!!ptAny;
+  TTS.voices.de=best(vs.filter(v=>norm(v.lang)==='de-de'))||best(vs.filter(v=>norm(v.lang).startsWith('de')));}
+if(TTS.ok){pickVoices();try{speechSynthesis.addEventListener('voiceschanged',pickVoices);}catch(e){speechSynthesis.onvoiceschanged=pickVoices;}}
+// What gets read aloud: no gap brackets, no notes in parentheses, "a / b" read as "a, b".
+function speakable(t){return String(t||'').replace(/\[|\]/g,'').replace(/\([^)]*\)/g,'').replace(/\s+\/\s+/g,', ').replace(/…/g,'').replace(/\s+/g,' ').trim();}
+function sentences(t){return speakable(t).split(/(?<=[.!?:;»“”"])\s+/).filter(Boolean);}
+let playingBtn=null;
+function stopSpeech(){if(!TTS.ok)return;try{speechSynthesis.cancel();}catch(e){}if(playingBtn){playingBtn.classList.remove('playing');playingBtn=null;}}
+function speak(text,lang,btn){if(!TTS.ok)return;stopSpeech();const parts=String(text).split('\n').flatMap(sentences);if(!parts.length)return;
+  if(btn){playingBtn=btn;btn.classList.add('playing');}
+  parts.forEach((part,i)=>{const u=new SpeechSynthesisUtterance(part);u.lang=TTS_LOCALE[lang];const v=TTS.voices[lang];if(v)u.voice=v;u.rate=TTS.rate;
+    if(i===parts.length-1)u.onend=u.onerror=()=>{if(playingBtn===btn&&btn){btn.classList.remove('playing');playingBtn=null;}};
+    try{speechSynthesis.speak(u);}catch(e){}});}
+function autoSay(text,lang){if(TTS.ok&&TTS.auto)speak(text,lang);}
+function say(text,lang){if(!TTS.ok)return '';return `<button type="button" class="say" data-say="${esc(speakable(text))}" data-sl="${lang}" aria-label="Listen in ${LANGS[lang].name}" title="Listen">🔊</button>`;}
+function readBtn(text,lang){if(!TTS.ok)return '';return `<button type="button" class="btn sm readbtn say" data-say="${esc(text)}" data-sl="${lang}" aria-label="Read the ${LANGS[lang].name} text aloud">🔊 Read aloud</button>`;}
+// Capture phase, so a listen button inside a clickable card plays audio without also triggering the card.
+document.addEventListener('click',e=>{const b=e.target.closest&&e.target.closest('[data-say]');if(!b)return;e.preventDefault();e.stopPropagation();
+  if(playingBtn===b){stopSpeech();return;}speak(b.dataset.say,b.dataset.sl,b);},true);
+
 /* ---------- toast ---------- */
 let toastT;function toast(m){const t=$('#toast');t.textContent=m;t.classList.add('show');clearTimeout(toastT);toastT=setTimeout(()=>t.classList.remove('show'),1800);}
 
 /* ---------- routing ---------- */
-function go(r,push){state.route=r;render();window.scrollTo(0,0);if(r.page==='level'||r.page==='unit'){const h=r.page==='level'?r.level.toLowerCase():r.unit;if(location.hash!=='#'+h){try{history.replaceState(null,'','#'+h);}catch(e){}}}else if(location.hash){try{history.replaceState(null,'',' ');}catch(e){}}}
+function go(r,push){stopSpeech();state.route=r;render();window.scrollTo(0,0);if(r.page==='level'||r.page==='unit'){const h=r.page==='level'?r.level.toLowerCase():r.unit;if(location.hash!=='#'+h){try{history.replaceState(null,'','#'+h);}catch(e){}}}else if(location.hash){try{history.replaceState(null,'',' ');}catch(e){}}}
 function fromHash(){const h=(location.hash||'').replace('#','');if(!h)return {page:'home'};for(const L of COURSE){if(L.id.toLowerCase()===h)return {page:'level',level:L.id};for(const U of L.units){if(U.id===h)return {page:'unit',level:L.id,unit:U.id,tab:'learn'};}}return {page:'home'};}
 window.addEventListener('hashchange',()=>{state.route=fromHash();render();});
 
@@ -297,7 +330,7 @@ function renderHome(){
 function renderSearch(q){const ql=norm(q,true);const hits=[];for(const L of COURSE)for(const U of L.units)for(const v of (U.vocab||[]).concat(U.phrases||[])){if(['en','pt','de'].some(k=>norm(v[k],true).includes(ql)))hits.push({L,U,v});}
   app.innerHTML=crumbs([{t:'Home',go:'home'},{t:'Search'}])+`<h2>“${esc(q)}”</h2><p class="muted small">${hits.length} result${hits.length===1?'':'s'}</p>
   <div class="tablewrap"><table class="tri"><thead><tr><th></th><th>English</th><th>Português</th><th>Deutsch</th><th>Unit</th></tr></thead><tbody>
-  ${hits.slice(0,200).map(h=>`<tr><td class="ico">${h.v.icon||''}</td><td>${esc(h.v.en)}</td><td class="pt">${esc(strip(h.v.pt))}</td><td class="de">${esc(strip(h.v.de))}</td><td><button class="btn sm" data-unit="${h.U.id}">${h.L.id} · ${esc(h.U.title)}</button></td></tr>`).join('')}
+  ${hits.slice(0,200).map(h=>`<tr><td class="ico">${h.v.icon||''}</td><td>${esc(h.v.en)}</td><td class="pt">${esc(strip(h.v.pt))}${say(h.v.pt,'pt')}</td><td class="de">${esc(strip(h.v.de))}${say(h.v.de,'de')}</td><td><button class="btn sm" data-unit="${h.U.id}">${h.L.id} · ${esc(h.U.title)}</button></td></tr>`).join('')}
   </tbody></table></div>`;
   bindCommon();}
 
@@ -329,22 +362,22 @@ function renderUnit(r){const f=findUnit(r.unit);if(!f)return renderHome();const 
       <span class="small muted">${U.vocab.length} words</span></div>
     ${U.intro?`<p class="muted" style="max-width:65ch">${esc(U.intro)}</p>`:''}
     ${all?`<div class="tablewrap"><table class="tri"><thead><tr><th></th><th>English</th><th>Português</th><th>Deutsch</th><th></th></tr></thead><tbody>
-      ${U.vocab.map((v,i)=>`<tr><td class="ico">${v.icon||''}</td><td>${esc(v.en)}${v.note?`<div class="small muted">${esc(v.note)}</div>`:''}</td><td class="pt">${esc(strip(v.pt))}</td><td class="de">${esc(strip(v.de))}</td><td><button class="iconbtn flag ${isFlagged(U.id+':v'+i)?'on':''}" data-flag="${U.id}:v${i}" data-ftext="${esc(v.en+' | '+v.pt+' | '+v.de)}" title="Flag as wrong">⚑</button></td></tr>`).join('')}
+      ${U.vocab.map((v,i)=>`<tr><td class="ico">${v.icon||''}</td><td>${esc(v.en)}${v.note?`<div class="small muted">${esc(v.note)}</div>`:''}</td><td class="pt">${esc(strip(v.pt))}${say(v.pt,'pt')}</td><td class="de">${esc(strip(v.de))}${say(v.de,'de')}</td><td><button class="iconbtn flag ${isFlagged(U.id+':v'+i)?'on':''}" data-flag="${U.id}:v${i}" data-ftext="${esc(v.en+' | '+v.pt+' | '+v.de)}" title="Flag as wrong">⚑</button></td></tr>`).join('')}
       </tbody></table></div>`
     :`<div class="vgrid">${U.vocab.map((v,i)=>`<div class="vcard">
         <div class="tools"><button class="iconbtn flag ${isFlagged(U.id+':v'+i)?'on':''}" data-flag="${U.id}:v${i}" data-ftext="${esc(v.en+' | '+v.pt+' | '+v.de)}" title="Flag as wrong">⚑</button></div>
         <div class="ico">${v.icon||'•'}</div>
         <div class="en">${esc(v.en)}</div>
-        <div class="w pt" lang="pt-PT">${esc(strip(v.pt))}</div>
-        <div class="w de" lang="de-DE">${esc(strip(v.de))}</div>
+        <div class="w pt" lang="pt-PT">${esc(strip(v.pt))}${say(v.pt,'pt')}</div>
+        <div class="w de" lang="de-DE">${esc(strip(v.de))}${say(v.de,'de')}</div>
         ${v.note?`<div class="note">${esc(v.note)}</div>`:''}
       </div>`).join('')}</div>`}`;
   }else if(tab==='phrases'){
     body=`<div class="stack">${(U.phrases||[]).map((v,i)=>`<div class="phrase">
       <div class="tools" style="position:absolute;top:8px;right:8px"><button class="iconbtn flag ${isFlagged(U.id+':p'+i)?'on':''}" data-flag="${U.id}:p${i}" data-ftext="${esc(v.en+' | '+v.pt+' | '+v.de)}">⚑</button></div>
       <div class="en">${esc(v.en)}</div>
-      <div class="w pt" lang="pt-PT">${esc(strip(v.pt))}</div>
-      <div class="w de" lang="de-DE">${esc(strip(v.de))}</div>
+      <div class="w pt" lang="pt-PT">${esc(strip(v.pt))}${say(v.pt,'pt')}</div>
+      <div class="w de" lang="de-DE">${esc(strip(v.de))}${say(v.de,'de')}</div>
       ${v.note?`<div class="small muted">${esc(v.note)}</div>`:''}
     </div>`).join('')}</div>`;
   }else if(tab==='grammar'){
@@ -354,12 +387,12 @@ function renderUnit(r){const f=findUnit(r.unit);if(!f)return renderHome();const 
       <div class="lang pt"><b>Português</b>${esc(g.pt)}</div>
       <div class="lang de"><b>Deutsch</b>${esc(g.de)}</div>
       ${g.table?renderGramTable(g.table):''}
-      <div>${(g.examples||[]).map(e=>`<div class="ex"><div class="en">${esc(e.en)}</div><div class="pt">${markup(e.pt)}</div><div class="de">${markup(e.de)}</div></div>`).join('')}</div>
+      <div>${(g.examples||[]).map(e=>`<div class="ex"><div class="en">${esc(e.en)}</div><div class="pt" lang="pt-PT">${markup(e.pt)}${say(e.pt,'pt')}</div><div class="de" lang="de-DE">${markup(e.de)}${say(e.de,'de')}</div></div>`).join('')}</div>
     </div>`).join('')}</div>`;
   }else if(tab==='reading'&&U.reading){
     const R=U.reading;const paras=k=>R[k].split('\n').map(x=>`<p>${esc(x)}</p>`).join('');
     body=`<div class="reading"><h3>${esc(R.title)}</h3>${R.intro?`<p class="muted small">${esc(R.intro)}</p>`:''}
-      <div class="cols"><div class="col en"><b>English</b>${paras('en')}</div><div class="col pt"><b>Português</b>${paras('pt')}</div><div class="col de"><b>Deutsch</b>${paras('de')}</div></div>
+      <div class="cols"><div class="col en"><b>English</b>${paras('en')}</div><div class="col pt" lang="pt-PT"><b>Português</b>${readBtn(R.pt,'pt')}${paras('pt')}</div><div class="col de" lang="de-DE"><b>Deutsch</b>${readBtn(R.de,'de')}${paras('de')}</div></div>
       ${R.questions?`<h3 style="margin-top:14px">Check your understanding</h3><ol>${R.questions.map(q=>`<li>${esc(q)}</li>`).join('')}</ol>`:''}</div>`;
   }else if(tab==='practice'){
     if(r.ex){body=`<div id="session"></div>`;}
@@ -420,19 +453,19 @@ function startSession(U,exId,r){const ex=EXERCISES.find(e=>e.id===exId);const bo
     const it=items[idx];
     if(exId==='flash'){box.innerHTML=`<div class="session">${head()}<div class="card3d" id="card" tabindex="0" aria-label="Flashcard"><span class="ico">${it.v.icon||''}</span><span class="en" style="font-weight:600">${esc(it.v.en)}</span><span class="muted small">tap to reveal</span></div>
         <div class="row" id="ctrls" style="justify-content:center"><button class="btn" id="reveal">Show answer</button></div></div>`;
-      let shown=false;const reveal=()=>{if(shown)return;shown=true;$('#card').innerHTML=`<span class="ico">${it.v.icon||''}</span><span class="w pt">${esc(strip(it.v.pt))}</span><span class="w de">${esc(strip(it.v.de))}</span><span class="small muted">${esc(it.v.en)}</span>${it.v.note?`<span class="small muted">${esc(it.v.note)}</span>`:''}`;
+      let shown=false;const reveal=()=>{if(shown)return;shown=true;$('#card').innerHTML=`<span class="ico">${it.v.icon||''}</span><span class="w pt">${esc(strip(it.v.pt))}${say(it.v.pt,'pt')}</span><span class="w de">${esc(strip(it.v.de))}${say(it.v.de,'de')}</span><span class="small muted">${esc(it.v.en)}</span>${it.v.note?`<span class="small muted">${esc(it.v.note)}</span>`:''}`;autoSay(it.v[t],t);
         $('#ctrls').innerHTML=`<button class="btn" id="no">✗ Didn't know</button><button class="btn primary" id="yes">✓ Knew it</button>`;
         $('#yes').onclick=()=>{correct++;total++;const k=uprog(U.id).known;if(!k.includes(it.i))k.push(it.i);next();};$('#no').onclick=()=>{total++;next();};};
       $('#card').onclick=reveal;$('#reveal').onclick=reveal;}
-    else if(exId==='mc'||exId==='mcrev'){const rev=exId==='mcrev';box.innerHTML=`<div class="session">${head()}<div class="q"><span class="ico">${it.v.icon||''}</span><span class="muted small">${rev?'What does this mean?':'How do you say this in '+LANGS[t].name+'?'}</span><div class="prompt ${rev?t:''}" style="${rev?'color:var(--'+t+')':''}">${esc(rev?strip(it.v[t]):it.v.en)}</div></div>
+    else if(exId==='mc'||exId==='mcrev'){const rev=exId==='mcrev';box.innerHTML=`<div class="session">${head()}<div class="q"><span class="ico">${it.v.icon||''}</span><span class="muted small">${rev?'What does this mean?':'How do you say this in '+LANGS[t].name+'?'}</span><div class="prompt ${rev?t:''}" style="${rev?'color:var(--'+t+')':''}">${esc(rev?strip(it.v[t]):it.v.en)}${rev?say(it.v[t],t):''}</div></div>
         <div class="choices">${it.opts.map((op,i)=>`<button class="choice" data-i="${i}">${esc(rev?op.en:strip(op[t]))}</button>`).join('')}</div><div id="fb"></div></div>`;
       box.querySelectorAll('.choice').forEach(b=>b.onclick=()=>{const op=it.opts[+b.dataset.i];total++;const ok=op===it.v;if(ok)correct++;box.querySelectorAll('.choice').forEach((x,i)=>{x.disabled=true;if(it.opts[i]===it.v)x.classList.add('ok');else if(x===b&&!ok)x.classList.add('ko');});
-        $('#fb').innerHTML=`<div class="feedback ${ok?'ok':'ko'}">${ok?'Correct':'Not quite'}<span class="ans">${esc(it.v.en)} = <b style="color:var(--${t})">${esc(strip(it.v[t]))}</b> · <span style="color:var(--${o})">${esc(strip(it.v[o]))}</span></span></div><div class="row" style="justify-content:flex-end;margin-top:8px"><button class="btn primary" id="nx">Next ›</button></div>`;$('#nx').onclick=next;$('#nx').focus();});}
+        $('#fb').innerHTML=`<div class="feedback ${ok?'ok':'ko'}">${ok?'Correct':'Not quite'}<span class="ans">${esc(it.v.en)} = <b style="color:var(--${t})">${esc(strip(it.v[t]))}</b>${say(it.v[t],t)} · <span style="color:var(--${o})">${esc(strip(it.v[o]))}</span>${say(it.v[o],o)}</span></div><div class="row" style="justify-content:flex-end;margin-top:8px"><button class="btn primary" id="nx">Next ›</button></div>`;if(!rev)autoSay(it.v[t],t);$('#nx').onclick=next;$('#nx').focus();});}
     else if(exId==='type'){box.innerHTML=`<div class="session">${head()}<div class="q"><span class="ico">${it.icon||''}</span><span class="muted small">Type it in ${LANGS[t].name}${it.pos==='noun'?' (with the article)':''}</span><div class="prompt">${esc(it.en)}</div>${it.note?`<div class="small muted">${esc(it.note)}</div>`:''}</div>
         <form class="typein" id="tf"><input id="ti" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Your answer"><button class="btn primary" type="submit">Check</button></form><div id="fb"></div></div>`;
       const inp=$('#ti');inp.focus();$('#tf').onsubmit=e=>{e.preventDefault();if(inp.disabled)return;const val=inp.value;if(!val.trim())return;total++;const ok=matches(val,it[t]);if(ok)correct++;inp.disabled=true;
-        $('#fb').innerHTML=`<div class="feedback ${ok?'ok':'ko'}">${ok?'Correct':'Not quite'}<span class="ans"><b style="color:var(--${t})">${esc(strip(it[t]))}</b> · <span style="color:var(--${o})">${esc(strip(it[o]))}</span></span></div><div class="row" style="justify-content:flex-end;margin-top:8px">${ok?'':'<button class="btn" id="accept">I was right</button>'}<button class="btn primary" id="nx">Next ›</button></div>`;
-        $('#nx').onclick=next;$('#nx').focus();const ac=$('#accept');if(ac)ac.onclick=()=>{correct++;next();};};}
+        $('#fb').innerHTML=`<div class="feedback ${ok?'ok':'ko'}">${ok?'Correct':'Not quite'}<span class="ans"><b style="color:var(--${t})">${esc(strip(it[t]))}</b>${say(it[t],t)} · <span style="color:var(--${o})">${esc(strip(it[o]))}</span>${say(it[o],o)}</span></div><div class="row" style="justify-content:flex-end;margin-top:8px">${ok?'':'<button class="btn" id="accept">I was right</button>'}<button class="btn primary" id="nx">Next ›</button></div>`;
+        autoSay(it[t],t);$('#nx').onclick=next;$('#nx').focus();const ac=$('#accept');if(ac)ac.onclick=()=>{correct++;next();};};}
     else if(exId==='match'){const pairs=it;const left=shuffle(pairs.map(v=>({v,side:'en'})));const right=shuffle(pairs.map(v=>({v,side:t})));let sel=null,left_=pairs.length,mist=0;
       box.innerHTML=`<div class="session">${head()}<div class="muted small">Tap a pair: English on the left, ${LANGS[t].name} on the right.</div><div class="matchgrid" id="mg">${left.map((c,i)=>`<button class="mcell en" data-side="en" data-k="${pairs.indexOf(c.v)}">${esc(c.v.en)}</button><button class="mcell ${t}" data-side="t" data-k="${pairs.indexOf(right[i].v)}">${esc(strip(right[i].v[t]))}</button>`).join('')}</div></div>`;
       box.querySelectorAll('.mcell').forEach(b=>b.onclick=()=>{if(sel&&sel.dataset.side===b.dataset.side){sel.classList.remove('sel');sel=b;b.classList.add('sel');return;}if(!sel){sel=b;b.classList.add('sel');return;}
@@ -441,13 +474,13 @@ function startSession(U,exId,r){const ex=EXERCISES.find(e=>e.id===exId);const bo
     else if(exId==='cloze'){box.innerHTML=`<div class="session">${head()}<div class="q"><span class="muted small">${esc(it.c.en)}</span><div class="prompt" style="color:var(--${t})">${esc(it.c.blank)}</div></div>
         <div class="choices">${it.opts.map((op,i)=>`<button class="choice" data-i="${i}">${esc(op)}</button>`).join('')}</div><div id="fb"></div></div>`;
       box.querySelectorAll('.choice').forEach(b=>b.onclick=()=>{const op=it.opts[+b.dataset.i];total++;const ok=op===it.c.answer;if(ok)correct++;box.querySelectorAll('.choice').forEach((x,i)=>{x.disabled=true;if(it.opts[i]===it.c.answer)x.classList.add('ok');else if(x===b&&!ok)x.classList.add('ko');});
-        $('#fb').innerHTML=`<div class="feedback ${ok?'ok':'ko'}">${ok?'Correct':'Not quite'}<span class="ans" style="color:var(--${t})">${esc(it.c.full)}</span></div><div class="row" style="justify-content:flex-end;margin-top:8px"><button class="btn primary" id="nx">Next ›</button></div>`;$('#nx').onclick=next;$('#nx').focus();});}
+        $('#fb').innerHTML=`<div class="feedback ${ok?'ok':'ko'}">${ok?'Correct':'Not quite'}<span class="ans" style="color:var(--${t})">${esc(it.c.full)}${say(it.c.full,t)}</span></div><div class="row" style="justify-content:flex-end;margin-top:8px"><button class="btn primary" id="nx">Next ›</button></div>`;autoSay(it.c.full,t);$('#nx').onclick=next;$('#nx').focus();});}
     else if(exId==='order'){const words=it.s.split(' ');let pool=shuffle(words.map((w,i)=>({w,i})));if(pool.map(x=>x.w).join(' ')===it.s)pool=pool.reverse();let built=[];
       const draw=()=>{$('#built').innerHTML=built.map((x,i)=>`<button class="chip ${t}" data-b="${i}">${esc(x.w)}</button>`).join('')||'<span class="muted small">tap words below</span>';$('#pool').innerHTML=pool.map((x,i)=>`<button class="chip" data-p="${i}">${esc(x.w)}</button>`).join('');
         box.querySelectorAll('[data-p]').forEach(b=>b.onclick=()=>{built.push(pool.splice(+b.dataset.p,1)[0]);draw();});box.querySelectorAll('[data-b]').forEach(b=>b.onclick=()=>{pool.push(built.splice(+b.dataset.b,1)[0]);draw();});
         $('#chk').disabled=pool.length>0;};
       box.innerHTML=`<div class="session">${head()}<div class="q"><span class="muted small">Build this sentence in ${LANGS[t].name}</span><div class="prompt">${esc(it.en)}</div></div><div class="chips" id="built"></div><div class="chips" id="pool" style="border-style:solid"></div><div class="row" style="justify-content:flex-end"><button class="btn primary" id="chk">Check</button></div><div id="fb"></div></div>`;draw();
-      $('#chk').onclick=()=>{total++;const ok=built.map(x=>x.w).join(' ')===it.s;if(ok)correct++;$('#fb').innerHTML=`<div class="feedback ${ok?'ok':'ko'}">${ok?'Correct':'Not quite'}<span class="ans" style="color:var(--${t})">${esc(it.s)}</span></div><div class="row" style="justify-content:flex-end;margin-top:8px"><button class="btn primary" id="nx">Next ›</button></div>`;$('#chk').disabled=true;box.querySelectorAll('.chip').forEach(c=>c.disabled=true);$('#nx').onclick=next;$('#nx').focus();};}
+      $('#chk').onclick=()=>{total++;const ok=built.map(x=>x.w).join(' ')===it.s;if(ok)correct++;$('#fb').innerHTML=`<div class="feedback ${ok?'ok':'ko'}">${ok?'Correct':'Not quite'}<span class="ans" style="color:var(--${t})">${esc(it.s)}${say(it.s,t)}</span></div><div class="row" style="justify-content:flex-end;margin-top:8px"><button class="btn primary" id="nx">Next ›</button></div>`;$('#chk').disabled=true;box.querySelectorAll('.chip').forEach(c=>c.disabled=true);autoSay(it.s,t);$('#nx').onclick=next;$('#nx').focus();};}
     $('#quit').onclick=()=>go({...r,ex:null});
   };
   if(!items.length){box.innerHTML='<div class="panel">Not enough material in this unit for this exercise.</div>';return;}
@@ -459,6 +492,14 @@ function openMenu(){const m=document.createElement('div');m.className='modal';m.
   <div class="row" style="justify-content:space-between"><h2>Menu</h2><button class="btn sm" id="close">Close</button></div>
   <div class="stack">
     <div><b>Theme</b><div class="seg" style="margin-top:6px"><button data-th="">Auto</button><button data-th="light">Light</button><button data-th="dark">Dark</button></div></div>
+    <div><b>Audio</b>${TTS.ok?`
+      <p class="small" style="margin:4px 0">Uses the voices installed on this device.<br>
+        <span style="color:var(--pt);font-weight:700">PT</span> ${TTS.voices.pt?esc(TTS.voices.pt.name)+' ('+esc(TTS.voices.pt.lang)+')':'no Portuguese voice found'}${TTS.voices.pt&&!TTS.ptFallback?' ✓':''} ${say('Obrigado, até amanhã!','pt')}<br>
+        <span style="color:var(--de);font-weight:700">DE</span> ${TTS.voices.de?esc(TTS.voices.de.name)+' ('+esc(TTS.voices.de.lang)+')':'no German voice found'}${TTS.voices.de?' ✓':''} ${say('Danke, bis morgen!','de')}</p>
+      ${(TTS.ptFallback||!TTS.voices.pt||!TTS.voices.de)?`<p class="small muted" style="margin:4px 0">${TTS.ptFallback?'There is no European Portuguese voice on this device, so Portuguese will sound Brazilian. ':''}To add a voice: <b>iPhone</b> Settings → Accessibility → Spoken Content → Voices · <b>Android</b> Settings → Text-to-speech → Google → Install voice data · <b>Windows</b> Settings → Time &amp; language → Speech → Add voices. Choose Português (Portugal) or Deutsch (Deutschland), then reload this page.</p>`:''}
+      <div class="row" style="margin-top:6px"><div class="seg" role="group" aria-label="Speed"><button data-rate="0.95" class="${TTS.rate>0.8?'on':''}">Normal</button><button data-rate="0.7" class="${TTS.rate<=0.8?'on':''}">Slow</button></div>
+      <label class="small"><input type="checkbox" id="ttsAuto" ${TTS.auto?'checked':''}> Play the answer automatically in exercises</label></div>`
+    :'<p class="small muted" style="margin:4px 0">This browser has no text-to-speech, so audio is off.</p>'}</div>
     <div><b>Progress</b><p class="small muted" style="margin:4px 0">Saved in this browser only. Copy it here and paste it on the other phone to move it.</p>
       <div class="row"><button class="btn sm" id="exp">Copy progress</button><button class="btn sm" id="imp">Paste progress…</button><button class="btn sm" id="reset">Reset ${LANGS[state.lang].short} progress</button></div>
       <textarea id="ta" placeholder="Paste exported progress here, then press Import" style="display:none"></textarea><button class="btn sm primary" id="doimp" style="display:none">Import</button></div>
@@ -467,7 +508,9 @@ function openMenu(){const m=document.createElement('div');m.className='modal';m.
       ${state.flags.length?`<ul class="small" style="margin:8px 0 0;padding-left:18px">${state.flags.map(f=>`<li>${esc(f.text)} <span class="muted">(${esc(f.who)}, ${f.when})</span></li>`).join('')}</ul>`:''}</div>
     <div class="small muted">Obrigado · Danke — a trilingual course for two. Content generated for private study; flag errors and they get corrected.</div>
   </div></div>`;
-  document.body.appendChild(m);const close=()=>m.remove();$('#close',m).onclick=close;m.onclick=e=>{if(e.target===m)close();};
+  document.body.appendChild(m);const close=()=>m.remove();
+  m.querySelectorAll('[data-rate]').forEach(b=>b.onclick=()=>{TTS.rate=+b.dataset.rate;store.set('ttsRate',TTS.rate);m.querySelectorAll('[data-rate]').forEach(x=>x.classList.toggle('on',x===b));});
+  const ta_=$('#ttsAuto',m);if(ta_)ta_.onchange=()=>{TTS.auto=ta_.checked;store.set('ttsAuto',TTS.auto);};$('#close',m).onclick=close;m.onclick=e=>{if(e.target===m)close();};
   m.querySelectorAll('[data-th]').forEach(b=>b.onclick=()=>{const v=b.dataset.th;if(v)document.documentElement.setAttribute('data-theme',v);else document.documentElement.removeAttribute('data-theme');store.set('theme',v);});
   const copy=async(txt,ok)=>{try{await navigator.clipboard.writeText(txt);toast(ok);}catch(e){const ta=$('#ta',m);ta.style.display='block';ta.value=txt;ta.select();toast('Select and copy the text');}};
   $('#exp',m).onclick=()=>copy(JSON.stringify({progress:state.progress,flags:state.flags}),'Progress copied');

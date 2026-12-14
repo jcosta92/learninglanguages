@@ -8,6 +8,7 @@ A trilingual course for two people learning each other's language: **English** i
 - 1,276 words, 374 phrases, 114 grammar points with 551 trilingual examples, 14 parallel reading texts
 - 7 exercise types: flashcards, pick the word, recognise it, type it, match pairs, fill the gap, build the sentence
 - A **DE / PT** switch decides which language the exercises ask for; progress is kept separately for each
+- 🔊 Audio for every Portuguese and German word, phrase, grammar example and reading text, using the device's own text-to-speech voices (European Portuguese `pt-PT` and German `de-DE` are picked explicitly; Menu → Audio shows which voice is used, sets the speed and turns auto-play in exercises on or off)
 - Every item can be flagged (⚑) as wrong; Menu → Copy flags exports the list for correction
 
 ## Run it
