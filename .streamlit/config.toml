@@ -1,0 +1,3 @@
+[server]
+# Serves ./static at /app/static/ (the recorded audio clips)
+enableStaticServing = true

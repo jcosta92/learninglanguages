@@ -8,7 +8,7 @@ A trilingual course for two people learning each other's language: **English** i
 - 1,276 words, 374 phrases, 114 grammar points with 551 trilingual examples, 14 parallel reading texts
 - 7 exercise types: flashcards, pick the word, recognise it, type it, match pairs, fill the gap, build the sentence
 - A **DE / PT** switch decides which language the exercises ask for; progress is kept separately for each
-- 🔊 Audio for every Portuguese and German word, phrase, grammar example and reading text, using the device's own text-to-speech voices (European Portuguese `pt-PT` and German `de-DE` are picked explicitly; Menu → Audio shows which voice is used, sets the speed and turns auto-play in exercises on or off)
+- 🔊 Recorded audio for every Portuguese and German word, phrase, grammar example and reading text: a **European Portuguese** voice and a German voice, the same on every device (Menu → Audio: speed and auto-play in exercises)
 - Every item can be flagged (⚑) as wrong; Menu → Copy flags exports the list for correction
 
 ## Run it
@@ -49,6 +49,22 @@ npm test           # validates every unit, rebuilds index.html, runs every exerc
 ```
 
 Square brackets in grammar examples mark the word blanked out in the fill-the-gap exercise; use one pair per sentence.
+
+## Audio
+
+The clips live in `static/audio/pt/` and `static/audio/de/`, one MP3 per sentence, named by a hash of the text (`src/speech_common.js`). Streamlit serves that folder at `/app/static/` (`.streamlit/config.toml` turns static serving on); GitHub Pages and a local copy read it by relative path.
+
+They are generated offline with [Piper](https://github.com/OHF-Voice/piper1-gpl) and two CC0 voices from [rhasspy/piper-voices](https://huggingface.co/rhasspy/piper-voices): `pt_PT-tugão-medium` (European Portuguese) and `de_DE-thorsten-high` (German).
+
+After editing any Portuguese or German text:
+
+```bash
+pip install piper-tts==1.9.1                     # plus ffmpeg
+python tools/gen_audio.py --voices path/to/voice-models   # records only new or changed sentences
+node build.js                                     # reports audio coverage and updates index.html
+```
+
+If a sentence has no recording, the page falls back to the device's own voice for German, and for Portuguese only when the device has a European Portuguese (`pt-PT`) voice; it never uses a Brazilian voice.
 
 ## Sources and caveats
 

@@ -2,11 +2,13 @@ const {JSDOM}=require('jsdom');const fs=require('fs');
 const html=fs.readFileSync(require('path').join(__dirname,'..','index.html'),'utf8');
 const errors=[];
 // Fake speech engine with a European Portuguese, a Brazilian and a German voice.
-const spoken=[];
+const spoken=[];const played=[];
 const dom=new JSDOM(html,{runScripts:'dangerously',pretendToBeVisual:true,url:'https://example.com/#a1-01',beforeParse(win){
   win.SpeechSynthesisUtterance=function(t){this.text=t;};
-  const voices=[{name:'Luciana',lang:'pt-BR',localService:true},{name:'Joana',lang:'pt-PT',localService:true},{name:'Anna',lang:'de-DE',localService:true},{name:'Katja Online (Natural)',lang:'de-DE',localService:false}];
+  const voices=[{name:'Luciana',lang:'pt-BR',localService:true},{name:'Anna',lang:'de-DE',localService:true}];
   win.speechSynthesis={getVoices:()=>voices,speak:u=>spoken.push(u),cancel:()=>{},addEventListener:()=>{}};
+  win.HTMLMediaElement.prototype.play=function(){played.push(this.src);return Promise.resolve();};
+  win.HTMLMediaElement.prototype.pause=function(){};
 }});
 const w=dom.window;w.addEventListener('error',e=>errors.push(e.message));
 w.scrollTo=()=>{};
@@ -48,26 +50,25 @@ if(!d.body.textContent.includes('Levels'))errors.push('home did not render');
 if(d.body.textContent.includes('Who is studying'))errors.push('profiles still on home');
 setTimeout(()=>{console.log('exercise runs:',runs,'errors:',errors.length);errors.slice(0,10).forEach(e=>console.log(' ',e));
 // Audio checks
-const sayBtns=$$('[data-say]');
+const player=w.ODK_AUDIO.player;const end=()=>player.dispatchEvent(new w.Event('ended'));
 w.location.hash='#a1-01';w.dispatchEvent(new w.Event('hashchange'));
 const pageBtns=$$('.vcard [data-say]');if(pageBtns.length<40)errors.push('expected listen buttons on every vocab card, got '+pageBtns.length);
-spoken.length=0;click(pageBtns[0]);
-if(!spoken.length)errors.push('listen button did not speak');
-else{const u=spoken[0];if(u.lang!=='pt-PT')errors.push('first card should speak pt-PT, got '+u.lang);if(!u.voice||u.voice.name!=='Joana')errors.push('should pick the pt-PT voice Joana, got '+(u.voice&&u.voice.name));}
-spoken.length=0;click(pageBtns[1]);if(!spoken[0]||spoken[0].voice.name!=='Katja Online (Natural)')errors.push('should prefer the natural German voice');
-spoken.length=0;click($$('[data-tab]').find(x=>x.dataset.tab==='grammar'));const gb=$$('.ex [data-say]');click(gb[0]);
-if(!spoken[0]||/[\[\]]/.test(spoken[0].text))errors.push('grammar example should be spoken without brackets: '+(spoken[0]&&spoken[0].text));
-// thank you -> "obrigado / obrigada" must be read as two words, no slash
-const ty=w.COURSE_DATA[0].units[0].vocab.find(v=>v.en==='thank you');
-click($$('[data-tab]').find(x=>x.dataset.tab==='learn'));spoken.length=0;
-const tyBtn=$$('.vcard [data-say]').find(b=>b.dataset.say.startsWith('obrigado'));click(tyBtn);
-if(!spoken[0]||spoken[0].text!=='obrigado, obrigada')errors.push('slash alternatives should be read as a list, got '+(spoken[0]&&spoken[0].text));
-// reading: long text split into sentences
+played.length=0;spoken.length=0;click(pageBtns[0]);
+if(!/static\/audio\/pt\/[0-9a-f]{14}\.mp3$/.test(played[0]||''))errors.push('first card should play a recorded pt clip, got '+played[0]);
+if(spoken.length)errors.push('device voice used although a recording exists');
+played.length=0;click(pageBtns[1]);if(!/\/de\//.test(played[0]||''))errors.push('second button should play German');
+// "obrigado / obrigada" is recorded as one clip
+const ty=$$('.vcard [data-say]').find(b=>b.dataset.say.startsWith('obrigado'));played.length=0;click(ty);if(played.length!==1)errors.push('thank-you should be one clip');
+// reading: queued sentence by sentence
 w.location.hash='#b1-08';w.dispatchEvent(new w.Event('hashchange'));click($$('[data-tab]').find(x=>x.dataset.tab==='reading'));
-spoken.length=0;click($$('.readbtn').find(b=>b.dataset.sl==='de'));if(spoken.length<5||spoken.some(u=>u.lang!=='de-DE'))errors.push('reading should be queued sentence by sentence in German, got '+spoken.length);
-// flashcard: tapping the listen button must not count as an answer, autoplay speaks the target
+played.length=0;click($$('.readbtn').find(b=>b.dataset.sl==='de'));for(let i=0;i<40;i++)end();
+if(played.length<8||played.some(u=>!/\/de\//.test(u)))errors.push('German reading should play sentence clips in order, got '+played.length);
+// unrecorded Portuguese text: never fall back to the Brazilian device voice
+const fake=d.createElement('button');fake.dataset.say='Esta frase não tem gravação nenhuma.';fake.dataset.sl='pt';d.body.appendChild(fake);
+played.length=0;spoken.length=0;click(fake);if(spoken.length||played.length)errors.push('unrecorded pt text must stay silent without a pt-PT voice');
+// flashcard: autoplay on reveal; listen button inside the card must not score it
 click($$('[data-tab]').find(x=>x.dataset.tab==='practice'));click($$('[data-ex]').find(x=>x.dataset.ex==='flash'));
-spoken.length=0;click($('#reveal'));if(!spoken.length)errors.push('flashcard reveal should autoplay');
+played.length=0;click($('#reveal'));if(!played.length)errors.push('flashcard reveal should autoplay');
 const before=$('.progressline span:last-child').textContent;click($('#card [data-say]'));if($('.progressline span:last-child').textContent!==before)errors.push('listen button inside flashcard advanced the card');
 console.log('audio checks:',errors.length?errors:'all passed');
 process.exit(errors.length?1:0);},800);

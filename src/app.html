@@ -239,33 +239,47 @@ function target(){return state.lang;}
 function other(){return target()==='de'?'pt':'de';}
 function uprog(uid,lang){const L=lang||state.lang;const p=state.progress[L]||(state.progress[L]={});return p[uid]||(p[uid]={known:[],best:{}});}
 
-/* ---------- audio: the device's own text-to-speech voices ---------- */
-const TTS={ok:typeof window.speechSynthesis!=='undefined'&&typeof window.SpeechSynthesisUtterance!=='undefined',voices:{pt:null,de:null},ptFallback:false,
+/* ---------- audio ----------
+   1) recorded clips (static/audio/<lang>/<id>.mp3), European Portuguese and German voices, same on every device;
+   2) fallback: the device's own speech voice, only pt-PT for Portuguese (never Brazilian) and de for German. */
+/*__SPEECH_COMMON__*/
+const AUDIO_IDS={pt:new Set((window.AUDIO_MANIFEST||{}).pt||[]),de:new Set((window.AUDIO_MANIFEST||{}).de||[])};
+// Inside Streamlit the page is an about:srcdoc frame; Streamlit serves ./static at /app/static/.
+const AUDIO_BASE=(location.href.indexOf('about:')===0)?'/app/static/audio/':'static/audio/';
+const TTS={ok:typeof window.speechSynthesis!=='undefined'&&typeof window.SpeechSynthesisUtterance!=='undefined',voices:{pt:null,de:null},
   rate:store.get('ttsRate',0.95),auto:store.get('ttsAuto',true)};
 const TTS_LOCALE={pt:'pt-PT',de:'de-DE'};
 function voiceScore(v){const n=(v.name||'').toLowerCase();let s=0;if(/natural|neural|online|enhanced|premium|wavenet/.test(n))s+=3;if(v.localService===false)s+=1;if(/compact|eloquence/.test(n))s-=2;return s;}
 function pickVoices(){if(!TTS.ok)return;const vs=speechSynthesis.getVoices()||[];const norm=l=>(l||'').replace('_','-').toLowerCase();
   const best=list=>list.sort((a,b)=>voiceScore(b)-voiceScore(a))[0]||null;
-  const ptPT=best(vs.filter(v=>norm(v.lang)==='pt-pt'));const ptAny=best(vs.filter(v=>norm(v.lang).startsWith('pt')));
-  TTS.voices.pt=ptPT||ptAny;TTS.ptFallback=!ptPT&&!!ptAny;
+  TTS.voices.pt=best(vs.filter(v=>norm(v.lang)==='pt-pt'));
   TTS.voices.de=best(vs.filter(v=>norm(v.lang)==='de-de'))||best(vs.filter(v=>norm(v.lang).startsWith('de')));}
 if(TTS.ok){pickVoices();try{speechSynthesis.addEventListener('voiceschanged',pickVoices);}catch(e){speechSynthesis.onvoiceschanged=pickVoices;}}
-// What gets read aloud: no gap brackets, no notes in parentheses, "a / b" read as "a, b".
-function speakable(t){return String(t||'').replace(/\[|\]/g,'').replace(/\([^)]*\)/g,'').replace(/\s+\/\s+/g,', ').replace(/…/g,'').replace(/\s+/g,' ').trim();}
-function sentences(t){return speakable(t).split(/(?<=[.!?:;»“”"])\s+/).filter(Boolean);}
-let playingBtn=null;
-function stopSpeech(){if(!TTS.ok)return;try{speechSynthesis.cancel();}catch(e){}if(playingBtn){playingBtn.classList.remove('playing');playingBtn=null;}}
-function speak(text,lang,btn){if(!TTS.ok)return;stopSpeech();const parts=String(text).split('\n').flatMap(sentences);if(!parts.length)return;
-  if(btn){playingBtn=btn;btn.classList.add('playing');}
-  parts.forEach((part,i)=>{const u=new SpeechSynthesisUtterance(part);u.lang=TTS_LOCALE[lang];const v=TTS.voices[lang];if(v)u.voice=v;u.rate=TTS.rate;
-    if(i===parts.length-1)u.onend=u.onerror=()=>{if(playingBtn===btn&&btn){btn.classList.remove('playing');playingBtn=null;}};
-    try{speechSynthesis.speak(u);}catch(e){}});}
-function autoSay(text,lang){if(TTS.ok&&TTS.auto)speak(text,lang);}
-function say(text,lang){if(!TTS.ok)return '';return `<button type="button" class="say" data-say="${esc(speakable(text))}" data-sl="${lang}" aria-label="Listen in ${LANGS[lang].name}" title="Listen">🔊</button>`;}
-function readBtn(text,lang){if(!TTS.ok)return '';return `<button type="button" class="btn sm readbtn say" data-say="${esc(text)}" data-sl="${lang}" aria-label="Read the ${LANGS[lang].name} text aloud">🔊 Read aloud</button>`;}
+function hasClip(lang,chunk){return AUDIO_IDS[lang].has(audioKey(lang,chunk));}
+function canSpeak(lang,text){const ch=speechChunks(text);if(!ch.length)return false;return ch.every(c=>hasClip(lang,c))||(TTS.ok&&!!TTS.voices[lang])||(TTS.ok&&lang==='de');}
+const player=(typeof Audio!=='undefined')?new Audio():null;if(player){player.preload='auto';}
+window.ODK_AUDIO={player};
+let queue=[],qBtn=null,qToken=0;
+function finishQueue(){if(qBtn)qBtn.classList.remove('playing');qBtn=null;queue=[];}
+function stopSpeech(){qToken++;if(player){try{player.pause();}catch(e){}}if(TTS.ok){try{speechSynthesis.cancel();}catch(e){}}finishQueue();}
+function playNext(token){if(token!==qToken)return;const item=queue.shift();if(!item){finishQueue();return;}
+  const next=()=>playNext(token);
+  if(item.clip&&player){player.onended=next;player.onerror=()=>{item.clip=null;queue.unshift(item);next();};
+    player.src=AUDIO_BASE+item.lang+'/'+audioKey(item.lang,item.text)+'.mp3';player.playbackRate=TTS.rate<0.9?0.75:1;
+    try{const r=player.play();if(r&&r.catch)r.catch(()=>{if(token===qToken){item.clip=null;queue.unshift(item);next();}});}catch(e){item.clip=null;queue.unshift(item);next();}
+    return;}
+  const v=TTS.ok?TTS.voices[item.lang]:null;
+  if(!TTS.ok||(item.lang==='pt'&&!v)){next();return;} // no European Portuguese voice: stay silent rather than speak Brazilian
+  const u=new SpeechSynthesisUtterance(speechSay(item.lang,item.text));u.lang=TTS_LOCALE[item.lang];if(v)u.voice=v;u.rate=TTS.rate;u.onend=u.onerror=next;
+  try{speechSynthesis.speak(u);}catch(e){next();}}
+function speak(text,lang,btn){stopSpeech();const chunks=speechChunks(text);if(!chunks.length)return;
+  queue=chunks.map(c=>({lang,text:c,clip:hasClip(lang,c)}));qBtn=btn||null;if(qBtn)qBtn.classList.add('playing');playNext(qToken);}
+function autoSay(text,lang){if(TTS.auto)speak(text,lang);}
+function say(text,lang){if(!canSpeak(lang,text))return '';return `<button type="button" class="say" data-say="${esc(text)}" data-sl="${lang}" aria-label="Listen in ${LANGS[lang].name}" title="Listen">🔊</button>`;}
+function readBtn(text,lang){if(!canSpeak(lang,text))return '';return `<button type="button" class="btn sm readbtn say" data-say="${esc(text)}" data-sl="${lang}" aria-label="Read the ${LANGS[lang].name} text aloud">🔊 Read aloud</button>`;}
 // Capture phase, so a listen button inside a clickable card plays audio without also triggering the card.
 document.addEventListener('click',e=>{const b=e.target.closest&&e.target.closest('[data-say]');if(!b)return;e.preventDefault();e.stopPropagation();
-  if(playingBtn===b){stopSpeech();return;}speak(b.dataset.say,b.dataset.sl,b);},true);
+  if(qBtn===b){stopSpeech();return;}speak(b.dataset.say,b.dataset.sl,b);},true);
 
 /* ---------- toast ---------- */
 let toastT;function toast(m){const t=$('#toast');t.textContent=m;t.classList.add('show');clearTimeout(toastT);toastT=setTimeout(()=>t.classList.remove('show'),1800);}
@@ -492,14 +506,11 @@ function openMenu(){const m=document.createElement('div');m.className='modal';m.
   <div class="row" style="justify-content:space-between"><h2>Menu</h2><button class="btn sm" id="close">Close</button></div>
   <div class="stack">
     <div><b>Theme</b><div class="seg" style="margin-top:6px"><button data-th="">Auto</button><button data-th="light">Light</button><button data-th="dark">Dark</button></div></div>
-    <div><b>Audio</b>${TTS.ok?`
-      <p class="small" style="margin:4px 0">Uses the voices installed on this device.<br>
-        <span style="color:var(--pt);font-weight:700">PT</span> ${TTS.voices.pt?esc(TTS.voices.pt.name)+' ('+esc(TTS.voices.pt.lang)+')':'no Portuguese voice found'}${TTS.voices.pt&&!TTS.ptFallback?' ✓':''} ${say('Obrigado, até amanhã!','pt')}<br>
-        <span style="color:var(--de);font-weight:700">DE</span> ${TTS.voices.de?esc(TTS.voices.de.name)+' ('+esc(TTS.voices.de.lang)+')':'no German voice found'}${TTS.voices.de?' ✓':''} ${say('Danke, bis morgen!','de')}</p>
-      ${(TTS.ptFallback||!TTS.voices.pt||!TTS.voices.de)?`<p class="small muted" style="margin:4px 0">${TTS.ptFallback?'There is no European Portuguese voice on this device, so Portuguese will sound Brazilian. ':''}To add a voice: <b>iPhone</b> Settings → Accessibility → Spoken Content → Voices · <b>Android</b> Settings → Text-to-speech → Google → Install voice data · <b>Windows</b> Settings → Time &amp; language → Speech → Add voices. Choose Português (Portugal) or Deutsch (Deutschland), then reload this page.</p>`:''}
+    <div><b>Audio</b>
+      <p class="small" style="margin:4px 0">Recorded voices, the same on every device: <span style="color:var(--pt);font-weight:700">PT</span> European Portuguese ${say(SPEECH_TEST_LINES[0][1],'pt')} · <span style="color:var(--de);font-weight:700">DE</span> German ${say(SPEECH_TEST_LINES[1][1],'de')}</p>
       <div class="row" style="margin-top:6px"><div class="seg" role="group" aria-label="Speed"><button data-rate="0.95" class="${TTS.rate>0.8?'on':''}">Normal</button><button data-rate="0.7" class="${TTS.rate<=0.8?'on':''}">Slow</button></div>
-      <label class="small"><input type="checkbox" id="ttsAuto" ${TTS.auto?'checked':''}> Play the answer automatically in exercises</label></div>`
-    :'<p class="small muted" style="margin:4px 0">This browser has no text-to-speech, so audio is off.</p>'}</div>
+      <label class="small"><input type="checkbox" id="ttsAuto" ${TTS.auto?'checked':''}> Play the answer automatically in exercises</label></div>
+      <p class="small muted" style="margin:6px 0 0">Voices: tugão (pt-PT) and Thorsten (de-DE), Piper, CC0. ${AUDIO_IDS.pt.size+AUDIO_IDS.de.size} recordings.</p></div>
     <div><b>Progress</b><p class="small muted" style="margin:4px 0">Saved in this browser only. Copy it here and paste it on the other phone to move it.</p>
       <div class="row"><button class="btn sm" id="exp">Copy progress</button><button class="btn sm" id="imp">Paste progress…</button><button class="btn sm" id="reset">Reset ${LANGS[state.lang].short} progress</button></div>
       <textarea id="ta" placeholder="Paste exported progress here, then press Import" style="display:none"></textarea><button class="btn sm primary" id="doimp" style="display:none">Import</button></div>

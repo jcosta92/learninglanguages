@@ -30,8 +30,20 @@ for(const L of C){
 console.log(`levels ${C.length}, units ${ids.size}, vocab ${nv}, phrases ${np}, grammar ${ng} (${nex} examples)`);
 if(warn.length){console.log('WARN:');warn.slice(0,40).forEach(w=>console.log('  '+w));if(warn.length>40)console.log(`  …${warn.length-40} more`);}
 if(errs.length){console.log('ERRORS:');errs.forEach(e=>console.log('  '+e));process.exit(1);}
+// Audio: which recordings exist (static/audio/<lang>/<id>.mp3), and which texts still lack one.
+const speechCommon=fs.readFileSync(path.join(__dirname,'src','speech_common.js'),'utf8');
+vm.runInContext(speechCommon+';this.__all=allSpeechTexts(window.COURSE_DATA,SPEECH_TEST_LINES);this.__key=audioKey;',sandbox);
+const manifest={};let missing=0,total=0;
+for(const lang of ['pt','de']){
+  const dir=path.join(__dirname,'static','audio',lang);
+  const have=new Set(fs.existsSync(dir)?fs.readdirSync(dir).filter(f=>f.endsWith('.mp3')).map(f=>f.slice(0,-4)):[]);
+  const needed=[...sandbox.__all[lang]].map(t=>sandbox.__key(lang,t));
+  total+=needed.length;missing+=needed.filter(k=>!have.has(k)).length;
+  manifest[lang]=needed.filter(k=>have.has(k)).sort();
+}
+console.log(`audio: ${total-missing}/${total} recorded`+(missing?` (${missing} missing: run python tools/gen_audio.py)`:''));
 const app=fs.readFileSync(path.join(__dirname,'src','app.html'),'utf8');
-const out=app.replace('/*__DATA__*/',()=>data);
+const out=app.replace('/*__DATA__*/',()=>data+'\nwindow.AUDIO_MANIFEST='+JSON.stringify(manifest)+';\n').replace('/*__SPEECH_COMMON__*/',()=>speechCommon);
 
 fs.writeFileSync(path.join(__dirname,'index.html'),out);
 console.log('wrote index.html',(out.length/1024).toFixed(0)+' KB');
